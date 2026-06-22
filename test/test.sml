@@ -1,0 +1,129 @@
+(* Tests for sml-sequencer: Euclidean (Bjorklund) rhythms, pattern expansion to
+   absolute-tick MIDI events with deterministic ordering, the drum machine
+   mapping, the arbitrary-event sequencer, and deterministic .mid bytes.
+   Reference rhythms are the canonical Bjorklund results. *)
+
+structure Tests =
+struct
+  open Harness
+  structure Q = Sequencer
+
+  fun evStr (delta, ev) =
+    let val (status, data) = Q.eventStatusData ev
+    in Int.toString delta ^ " " ^ Int.toString status
+       ^ " [" ^ String.concatWith "," (List.map Int.toString data) ^ "]" end
+
+  fun noteOnTicks pairs =
+    List.mapPartial (fn (t, Midi.NoteOn _) => SOME t | _ => NONE)
+                    (List.map (fn (t, ev) => (t, ev)) pairs)
+
+  fun runAll () =
+    let
+      val () = section "Euclidean rhythms (Bjorklund)"
+      val () = checkString "E(3,8) = x..x..x." ("x..x..x.", Q.euclidString (Q.euclidean 3 8))
+      val () = checkString "E(5,8) = x.xx.xx." ("x.xx.xx.", Q.euclidString (Q.euclidean 5 8))
+      val () = checkString "E(2,5) = x.x.." ("x.x..", Q.euclidString (Q.euclidean 2 5))
+      val () = checkString "E(4,16) four-on-floor"
+                 ("x...x...x...x...", Q.euclidString (Q.euclidean 4 16))
+      val () = checkString "E(0,4) = ...." ("....", Q.euclidString (Q.euclidean 0 4))
+      val () = checkString "E(4,4) = xxxx" ("xxxx", Q.euclidString (Q.euclidean 4 4))
+      val () = checkString "E(5,4) clamps = xxxx" ("xxxx", Q.euclidString (Q.euclidean 5 4))
+      val () = checkBool "E(3,8) bool list"
+                 (true, Q.euclidean 3 8 = [true,false,false,true,false,false,true,false])
+      val () = checkIntList "onsetIndices E(3,8) = [0,3,6]" ([0,3,6], Q.onsetIndices (Q.euclidean 3 8))
+
+      val () = section "rotate"
+      val () = checkIntList "rotate 1 [0,1,2,3]" ([1,2,3,0], Q.rotate 1 [0,1,2,3])
+      val () = checkIntList "rotate -1 [0,1,2,3]" ([3,0,1,2], Q.rotate ~1 [0,1,2,3])
+      val () = checkIntList "rotate 4 (= identity)" ([0,1,2,3], Q.rotate 4 [0,1,2,3])
+      val () = checkString "rotate euclid E(3,8) by 1"
+                 ("..x..x.x", Q.euclidString (Q.rotate 1 (Q.euclidean 3 8)))
+
+      val () = section "GM drum map"
+      val () = checkInt "kick = 36" (36, Q.kick)
+      val () = checkInt "snare = 38" (38, Q.snare)
+      val () = checkInt "closed hat = 42" (42, Q.closedHat)
+      val () = checkInt "open hat = 46" (46, Q.openHat)
+      val () = checkInt "drum channel = 9 (MIDI ch 10)" (9, Q.drumChannel)
+      val () = checkString "drumName 36" ("kick", Q.drumName Q.kick)
+      val () = checkString "drumName 38" ("snare", Q.drumName Q.snare)
+      val () = checkString "drumName unknown" ("note60", Q.drumName 60)
+
+      val () = section "step / track construction"
+      val () = checkBool "euclidSteps marks onsets"
+                 (true, Q.euclidSteps 100 3 8
+                        = [SOME 100, NONE, NONE, SOME 100, NONE, NONE, SOME 100, NONE])
+      val kt = Q.drumTrack Q.kick (Q.boolsToSteps 110 [true,false,true,false])
+      val () = checkInt "drumTrack channel" (9, #chan kt)
+      val () = checkInt "drumTrack note" (36, #note kt)
+      val () = checkString "drumTrack name" ("kick", #name kt)
+
+      val () = section "timing"
+      val pat4 = { stepsPerBeat = 1, steps = 4,
+                   tracks = [ Q.drumTrack Q.kick (Q.boolsToSteps 100 [true,true,true,true]) ] }
+      val r1 = { tempo = 120, ppq = 480, loops = 1 }
+      val () = checkInt "ticksPerStep (ppq 480, 1/beat) = 480" (480, Q.ticksPerStep 480 pat4)
+      val () = checkInt "patternBeats = 4" (4, Q.patternBeats pat4)
+      val pat16 = { stepsPerBeat = 4, steps = 16, tracks = [] }
+      val () = checkInt "ticksPerStep sixteenths = 120" (120, Q.ticksPerStep 480 pat16)
+      val () = checkInt "patternBeats 16 steps = 4" (4, Q.patternBeats pat16)
+
+      val () = section "pattern expansion: 4-on-the-floor kick"
+      val () = checkIntList "kick note-on ticks = [0,480,960,1440]"
+                 ([0,480,960,1440], noteOnTicks (Q.absEvents r1 pat4))
+      val () = checkInt "event count (4 hits => 8 events)" (8, Q.eventCount r1 pat4)
+
+      val () = section "two-track interleaving order"
+      val pat2 = { stepsPerBeat = 1, steps = 2,
+                   tracks = [ Q.drumTrack Q.kick (Q.boolsToSteps 100 [true,false]),
+                              Q.drumTrack Q.closedHat (Q.boolsToSteps 90 [true,true]) ] }
+      val () = checkStringList "merged delta events (tick,chan,note ordering)"
+                 ([ "0 153 [36,100]",   (* On  kick  @0   *)
+                    "0 153 [42,90]",    (* On  hat   @0   *)
+                    "480 137 [36,0]",   (* Off kick  @480 *)
+                    "0 137 [42,0]",     (* Off hat   @480 *)
+                    "0 153 [42,90]",    (* On  hat   @480 *)
+                    "480 137 [42,0]" ], (* Off hat   @960 *)
+                  List.map evStr (Q.patternTrack r1 pat2))
+      val () = checkInt "two-track event count = 6" (6, Q.eventCount r1 pat2)
+
+      val () = section "loops"
+      val () = checkIntList "2 loops of 4-step kick"
+                 ([0,480,960,1440,1920,2400,2880,3360],
+                  noteOnTicks (Q.absEvents { tempo = 120, ppq = 480, loops = 2 } pat4))
+
+      val () = section "melodic pitchTrack via sml-music"
+      val bass = Q.pitchTrack "bass" 0 (valOf (Music.parseNote "C2"))
+                              (Q.boolsToSteps 100 [true,false,true,false])
+      val () = checkInt "C2 -> MIDI 36" (36, #note bass)
+      val () = checkInt "bass channel 0" (0, #chan bass)
+
+      val () = section "arbitrary timed-event sequencer"
+      val evs = [ { tick = 480, ev = Midi.NoteOff { chan=0, note=60, vel=0 } },
+                  { tick = 0,   ev = Midi.NoteOn  { chan=0, note=60, vel=80 } },
+                  { tick = 480, ev = Midi.NoteOn  { chan=0, note=62, vel=80 } } ]
+      val () = checkStringList "stable sort by tick, then deltas"
+                 ([ "0 144 [60,80]", "480 128 [60,0]", "0 144 [62,80]" ],
+                  List.map evStr (Q.renderEvents evs))
+
+      val () = section "MIDI file bytes deterministic"
+      val song = { stepsPerBeat = 4, steps = 16,
+                   tracks = [ Q.drumTrack Q.kick      (Q.euclidSteps 110 4 16),
+                              Q.drumTrack Q.snare     (Q.boolsToSteps 100
+                                 [false,false,false,false,true,false,false,false,
+                                  false,false,false,false,true,false,false,false]),
+                              Q.drumTrack Q.closedHat (Q.boolsToSteps 80
+                                 [true,false,true,false,true,false,true,false,
+                                  true,false,true,false,true,false,true,false]) ] }
+      val rsong = { tempo = 120, ppq = 480, loops = 1 }
+      val bytes = Q.toBytes rsong song
+      val () = checkBool "starts with MThd" (true, String.isPrefix "MThd" bytes)
+      val () = checkInt "format-1, 2 tracks" (2, Midi.ntracks (Midi.parse bytes))
+      val () = checkInt "byte length" (189, String.size bytes)
+      val () = checkString "checksum" ("4290262212", LargeInt.toString (Q.checksum bytes))
+    in
+      Harness.run ()
+    end
+
+  val run = runAll
+end

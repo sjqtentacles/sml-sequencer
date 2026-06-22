@@ -1,0 +1,12 @@
+(* Source files for the sml-sequencer library, in dependency order.
+   Vendored sjqtentacles dependencies are listed first. *)
+
+$(SML_LIB)/basis/basis.mlb
+
+../sml-midi/midi.sig
+../sml-midi/midi.sml
+../sml-music/music.sig
+../sml-music/music.sml
+
+sequencer.sig
+sequencer.sml
