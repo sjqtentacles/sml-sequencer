@@ -128,7 +128,7 @@ Absolute-tick note-on events:
 Wrote assets/demo.mid:
   total events = 28
   byte length  = 189
-  adler32      = 4290262212
+  adler32      = 27735356
 ```
 
 The committed [`assets/demo.mid`](assets/demo.mid) is a real Standard MIDI File
@@ -176,14 +176,14 @@ examples/
   (assets/demo.mid is written by `make example`)
 test/
   harness.sml    shared assertion harness
-  test.sml       Euclidean / expansion / ordering / .mid vectors (62 checks)
+  test.sml       Euclidean / expansion / ordering / .mid vectors (72 checks)
   entry.sml / main.sml
 tools/polybuild  Poly/ML build wrapper
 ```
 
 ## Tests
 
-62 deterministic checks: canonical Bjorklund rhythms (`E(3,8)=x..x..x.`,
+72 deterministic checks: canonical Bjorklund rhythms (`E(3,8)=x..x..x.`,
 `E(5,8)=x.xx.xx.`, `E(2,5)=x.x..`, `E(4,16)` four-on-the-floor, plus clamping
 and `rotate`); the GM drum map; step/track construction; tick math
 (`ticksPerStep`, `patternBeats`); pattern expansion to absolute note-on ticks

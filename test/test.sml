@@ -120,7 +120,7 @@ struct
       val () = checkBool "starts with MThd" (true, String.isPrefix "MThd" bytes)
       val () = checkInt "format-1, 2 tracks" (2, Midi.ntracks (Midi.parse bytes))
       val () = checkInt "byte length" (189, String.size bytes)
-      val () = checkString "checksum" ("4290262212", LargeInt.toString (Q.checksum bytes))
+      val () = checkString "checksum" ("27735356", LargeInt.toString (Q.checksum bytes))
 
       val () = section "equal ticks keep their input order"
       fun at t ev = { tick = t, ev = ev } : Q.timedEvent
@@ -155,7 +155,31 @@ struct
       val () = checkIntList "missing cells are silent"
                  ([0,1440], noteOnTicks (Q.absEvents (looped 2) (one (1, 3, [SOME 100]))))
 
+      val () = section "the track is as long as the pattern"
+      fun endTick render pat =
+        case #tracks (Q.toSmf render pat) of
+            [_, music] => List.foldl (fn ((delta, _), t) => t + delta) 0 music
+          | _ => ~1
+      val () = checkInt "rests after the last note" (1920, endTick (looped 1) (one (1, 4, [SOME 100])))
+      val () = checkInt "a note in the last step" (960, endTick (looped 1) (one (1, 2, [NONE, SOME 100])))
+      val () = checkInt "three loops" (5760, endTick (looped 3) (one (1, 4, [SOME 100])))
+      val () = checkInt "silent pattern" (1920, endTick (looped 1) (one (1, 4, [])))
+      val () = checkInt "no loops" (0, endTick (looped 0) (one (1, 4, [SOME 100])))
+      val () = checkInt "7 steps per beat" (480, endTick (looped 1) (one (7, 7, [SOME 100])))
+      val () = checkBool "EndOfTrack is still last" (true,
+                 case #tracks (Q.toSmf (looped 1) (one (1, 4, [SOME 100]))) of
+                     [_, music] => (case List.last music of
+                                        (1440, Midi.Meta Midi.EndOfTrack) => true | _ => false)
+                   | _ => false)
+
       val () = section "validation"
+      val () = checkInt "longest silence" (268435455, endTick { tempo = 120, ppq = 1, loops = 1 } (one (1, 268435455, [])))
+      val () = check "longer silence"
+                 ((ignore (Q.toSmf { tempo = 120, ppq = 1, loops = 1 } (one (1, 268435456, []))); false)
+                  handle Q.Invalid _ => true | _ => false)
+      val () = check "silence past the 32-bit range"
+                 ((ignore (Q.toSmf { tempo = 120, ppq = 480, loops = 2000000000 } { stepsPerBeat = 1, steps = 2000000000, tracks = [] }); false)
+                  handle Q.Invalid _ => true | _ => false)
       fun invalid name thunk =
         check name ((ignore (thunk ()); false) handle Q.Invalid _ => true | _ => false)
       val good = one (1, 1, [SOME 100])
