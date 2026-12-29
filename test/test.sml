@@ -209,6 +209,10 @@ struct
                  (2, List.length (note (15, 127, 127) ()))
       val () = invalid "negative tick"
                  (fn () => Q.renderEvents [ at ~5 (Midi.ProgramChange { chan=0, program=1 }) ])
+
+      val () = section "eventStatusData: system events"
+      val () = checkString "SysEx" ("0 240 []", evStr (0, Midi.SysEx "\001\247"))
+      val () = checkString "SysExEscape" ("0 247 []", evStr (0, Midi.SysExEscape "\001\247"))
     in
       Harness.run ()
     end

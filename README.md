@@ -176,7 +176,7 @@ examples/
   (assets/demo.mid is written by `make example`)
 test/
   harness.sml    shared assertion harness
-  test.sml       Euclidean / expansion / ordering / .mid vectors (72 checks)
+  test.sml       Euclidean / expansion / ordering / .mid vectors (74 checks)
   entry.sml / main.sml
 tools/polybuild  Poly/ML build wrapper
 ```
