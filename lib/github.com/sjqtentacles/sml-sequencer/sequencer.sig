@@ -76,6 +76,9 @@ sig
                                                         Invalid if a tick < 0 *)
 
   (* ---- whole-file output ---- *)
+  (* The music track ends where the pattern does, at tick
+     loops * steps * ppq div stepsPerBeat, so a rest at the end is kept.
+     Invalid if that rest is over 268435455 ticks. *)
   val toSmf   : render -> pattern -> Midi.smf
   val toBytes : render -> pattern -> string
 

@@ -235,8 +235,18 @@ struct
 
   fun toSmf (render : render) pat =
     let
-      val music = patternTrack render pat
-        @ [ (0, Midi.Meta Midi.EndOfTrack) ]
+      val events = absEvents render pat
+      val lastTick = List.foldl (fn ((tick, _), _) => tick) 0 events
+      (* The track lasts as long as the pattern, trailing silence included.
+         LargeInt: a long silence can pass the range of a 32-bit int. *)
+      val { ppq, loops, ... } = render
+      val endTick = Int.toLarge loops * Int.toLarge (#steps pat) * Int.toLarge ppq
+                    div Int.toLarge (#stepsPerBeat pat)
+      val rest = endTick - Int.toLarge lastTick
+      val () = if rest <= 268435455 then ()
+               else raise Invalid "silence at the end is longer than a MIDI delta time"
+      val music = toDeltas events
+        @ [ (Int.fromLarge rest, Midi.Meta Midi.EndOfTrack) ]
       val music = (0, Midi.Meta (Midi.TrackName "Pattern")) :: music
     in
       { format = 1, division = #ppq render,
