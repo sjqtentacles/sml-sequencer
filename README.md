@@ -21,9 +21,12 @@ on iteration order.
   `closedHat`=42, `openHat`=46, …) on channel 10, with `drumName`.
 - **Pattern model** — a `track` is a channel + note + per-step list (each step
   `NONE` off or `SOME vel`); a `pattern` adds `stepsPerBeat` and a `steps`
-  count.
+  count. Every loop plays exactly `steps` cells of each track: extra cells are
+  ignored, missing ones are silent.
 - **Rendering** — `absEvents`, `patternTrack`, `eventCount`, `toSmf`, `toBytes`
-  over a `{ tempo, ppq, loops }` render config.
+  over a `{ tempo, ppq, loops }` render config. Values MIDI cannot represent
+  (channel 16, note 128, tempo 0, ...) raise `Invalid`; `validate` checks them
+  up front.
 - **Event sequencer** — `renderEvents` turns arbitrary `{ tick, ev }` events
   into a stable delta-time track.
 
@@ -56,6 +59,8 @@ structure Sequencer : sig
   val patternBeats : pattern -> int
 
   type render = { tempo : int, ppq : int, loops : int }
+  exception Invalid of string
+  val validate     : render -> pattern -> unit
   val absEvents    : render -> pattern -> (int * Midi.event) list
   val patternTrack : render -> pattern -> Midi.track
   val eventCount   : render -> pattern -> int
@@ -171,20 +176,20 @@ examples/
   (assets/demo.mid is written by `make example`)
 test/
   harness.sml    shared assertion harness
-  test.sml       Euclidean / expansion / ordering / .mid vectors (41 checks)
+  test.sml       Euclidean / expansion / ordering / .mid vectors (62 checks)
   entry.sml / main.sml
 tools/polybuild  Poly/ML build wrapper
 ```
 
 ## Tests
 
-41 deterministic checks: canonical Bjorklund rhythms (`E(3,8)=x..x..x.`,
+62 deterministic checks: canonical Bjorklund rhythms (`E(3,8)=x..x..x.`,
 `E(5,8)=x.xx.xx.`, `E(2,5)=x.x..`, `E(4,16)` four-on-the-floor, plus clamping
 and `rotate`); the GM drum map; step/track construction; tick math
 (`ticksPerStep`, `patternBeats`); pattern expansion to absolute note-on ticks
 (`[0,480,960,1440]`); two-track interleaving order and event counts; multi-loop
 expansion; a melodic `pitchTrack` via `sml-music` (C2 → MIDI 36); the
-arbitrary-event sequencer; and a complete `.mid` byte length + Adler-32
+arbitrary-event sequencer; tie order, step ticks and input validation; and a complete `.mid` byte length + Adler-32
 checksum. Run `make all-tests` to verify identical output under both compilers.
 
 ## License

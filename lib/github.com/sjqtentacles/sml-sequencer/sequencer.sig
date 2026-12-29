@@ -46,11 +46,23 @@ sig
   val pitchTrack   : string -> int -> Music.pitch -> step list -> track
 
   (* ---- timing ---- *)
-  val ticksPerStep : int -> pattern -> int      (* ppq -> pattern -> ticks/step *)
+  val ticksPerStep : int -> pattern -> int      (* ppq div stepsPerBeat *)
   val patternBeats : pattern -> int             (* steps / stepsPerBeat (floor) *)
 
   (* ---- rendering ---- *)
   type render = { tempo : int, ppq : int, loops : int }
+
+  (* Raised by the rendering functions below, instead of writing wrong bytes. *)
+  exception Invalid of string
+
+  (* Raises Invalid unless tempo is 4..60000000, ppq 1..32767, loops >= 0,
+     stepsPerBeat >= 1, steps >= 0, and every track has chan 0..15, note
+     0..127 and velocities 0..127. *)
+  val validate : render -> pattern -> unit
+
+  (* Step i starts at tick i * ppq div stepsPerBeat and lasts until the next
+     step. Each loop plays exactly `steps` cells of every track: extra cells
+     are ignored and missing ones are silent. *)
 
   (* merged, absolute-tick note-on/off events for all tracks, stably ordered by
      (tick, channel, note) with note-offs before note-ons at a shared key. *)
@@ -60,7 +72,8 @@ sig
 
   (* ---- arbitrary timed-event sequencer ---- *)
   type timedEvent = { tick : int, ev : Midi.event }
-  val renderEvents : timedEvent list -> Midi.track   (* stable sort by tick, deltas *)
+  val renderEvents : timedEvent list -> Midi.track   (* stable sort by tick, deltas;
+                                                        Invalid if a tick < 0 *)
 
   (* ---- whole-file output ---- *)
   val toSmf   : render -> pattern -> Midi.smf

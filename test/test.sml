@@ -121,6 +121,70 @@ struct
       val () = checkInt "format-1, 2 tracks" (2, Midi.ntracks (Midi.parse bytes))
       val () = checkInt "byte length" (189, String.size bytes)
       val () = checkString "checksum" ("4290262212", LargeInt.toString (Q.checksum bytes))
+
+      val () = section "equal ticks keep their input order"
+      fun at t ev = { tick = t, ev = ev } : Q.timedEvent
+      val () = checkStringList "controller, program, note"
+                 ([ "0 176 [7,100]", "0 192 [5]", "0 144 [60,80]", "10 128 [60,0]" ],
+                  List.map evStr
+                    (Q.renderEvents
+                       [ at 0 (Midi.ControlChange { chan=0, ctrl=7, value=100 }),
+                         at 0 (Midi.ProgramChange { chan=0, program=5 }),
+                         at 0 (Midi.NoteOn { chan=0, note=60, vel=80 }),
+                         at 10 (Midi.NoteOff { chan=0, note=60, vel=0 }) ]))
+      val () = checkIntList "seven equal ticks"
+                 ([1,2,3,4,5,6,7],
+                  List.map (fn (_, ev) => hd (#2 (Q.eventStatusData ev)))
+                    (Q.renderEvents
+                       (List.map (fn n => at 5 (Midi.ProgramChange { chan=0, program=n }))
+                                 [1,2,3,4,5,6,7])))
+
+      val () = section "step ticks and pattern length"
+      fun one (spb, steps, cells) =
+        { stepsPerBeat = spb, steps = steps,
+          tracks = [ { name = "t", chan = 0, note = 60, steps = cells } ] }
+      fun looped n = { tempo = 120, ppq = 480, loops = n }
+      val () = checkIntList "7 steps per beat: second loop starts on the beat"
+                 ([0,480], noteOnTicks (Q.absEvents (looped 2) (one (7, 7, [SOME 100]))))
+      val () = checkIntList "7 steps per beat: no gaps between steps"
+                 ([0,68,68,137,137,205,205,274,274,342,342,411,411,480],
+                  List.map #1 (Q.absEvents (looped 1)
+                                 (one (7, 7, List.tabulate (7, fn _ => SOME 100)))))
+      val () = checkIntList "cells past `steps` are ignored"
+                 ([0,960], noteOnTicks (Q.absEvents (looped 2) (one (1, 2, [SOME 100, NONE, SOME 100]))))
+      val () = checkIntList "missing cells are silent"
+                 ([0,1440], noteOnTicks (Q.absEvents (looped 2) (one (1, 3, [SOME 100]))))
+
+      val () = section "validation"
+      fun invalid name thunk =
+        check name ((ignore (thunk ()); false) handle Q.Invalid _ => true | _ => false)
+      val good = one (1, 1, [SOME 100])
+      fun render (tempo, ppq, loops) () =
+        Q.toBytes { tempo = tempo, ppq = ppq, loops = loops } good
+      fun note (chan, n, vel) () =
+        Q.absEvents r1 { stepsPerBeat = 1, steps = 1,
+                         tracks = [ { name = "t", chan = chan, note = n, steps = [SOME vel] } ] }
+      val () = invalid "tempo 0" (render (0, 480, 1))
+      val () = invalid "tempo 3 overflows 24 bits" (render (3, 480, 1))
+      val () = checkInt "tempo 4 is the slowest"
+                 (15000000,
+                  case #tracks (Q.toSmf { tempo = 4, ppq = 480, loops = 1 } good) of
+                      (_ :: _ :: (_, Midi.Meta (Midi.SetTempo us)) :: _) :: _ => us
+                    | _ => 0)
+      val () = invalid "ppq 0" (render (120, 0, 1))
+      val () = invalid "ppq 32768" (render (120, 32768, 1))
+      val () = invalid "negative loops" (render (120, 480, ~1))
+      val () = checkInt "zero loops" (0, Q.eventCount (looped 0) good)
+      val () = invalid "stepsPerBeat 0" (fn () => Q.absEvents r1 (one (0, 1, [SOME 100])))
+      val () = invalid "negative steps" (fn () => Q.absEvents r1 (one (1, ~1, [])))
+      val () = invalid "channel 16" (note (16, 60, 100))
+      val () = invalid "negative channel" (note (~1, 60, 100))
+      val () = invalid "note 128" (note (0, 128, 100))
+      val () = invalid "velocity 128" (note (0, 60, 128))
+      val () = checkInt "highest channel, note and velocity"
+                 (2, List.length (note (15, 127, 127) ()))
+      val () = invalid "negative tick"
+                 (fn () => Q.renderEvents [ at ~5 (Midi.ProgramChange { chan=0, program=1 }) ])
     in
       Harness.run ()
     end

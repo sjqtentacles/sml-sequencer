@@ -110,23 +110,56 @@ struct
   (* ---------------- rendering ---------------- *)
   type render = { tempo : int, ppq : int, loops : int }
 
+  exception Invalid of string
+
+  fun validate ({ tempo, ppq, loops } : render) ({ stepsPerBeat, steps, tracks } : pattern) =
+    let
+      fun need (what, lo, hi) n =
+        if n >= lo andalso n <= hi then ()
+        else raise Invalid (what ^ " out of range: " ^ Int.toString n)
+      fun atLeast (what, lo) n =
+        if n >= lo then () else raise Invalid (what ^ " out of range: " ^ Int.toString n)
+      fun checkTrack ({ chan, note, steps = ss, ... } : track) =
+        ( need ("channel", 0, 15) chan
+        ; need ("note", 0, 127) note
+        ; List.app (fn SOME vel => need ("velocity", 0, 127) vel | NONE => ()) ss )
+    in
+      (* the tempo is stored as 60000000 div tempo in 24 bits *)
+      need ("tempo", 4, 60000000) tempo;
+      need ("ppq", 1, 32767) ppq;
+      atLeast ("loops", 0) loops;
+      atLeast ("stepsPerBeat", 1) stepsPerBeat;
+      atLeast ("steps", 0) steps;
+      List.app checkTrack tracks
+    end
+
   (* timed raw event; kind 0 = off (sorts first at equal key), 1 = on *)
   type raw = { tick : int, chan : int, note : int, kind : int, ev : Midi.event }
 
-  fun trackRaws (tps, steps, loops) ({ chan, note, steps = ss, ... } : track) =
+  (* Tick at which step `i` (counted from the start of the first loop) begins.
+     Scaling before dividing keeps steps from drifting when stepsPerBeat does
+     not divide ppq. *)
+  fun stepTick (ppq, stepsPerBeat) i =
+    Int.fromLarge (Int.toLarge i * Int.toLarge ppq div Int.toLarge stepsPerBeat)
+
+  fun trackRaws (tickOf, steps, loops) ({ chan, note, steps = ss, ... } : track) =
     let
-      fun stepRaws (l, i, s) =
+      fun stepRaws (i, s) =
         case s of
             NONE => []
           | SOME vel =>
-              let val t = (l * steps + i) * tps
-              in [ { tick = t, chan = chan, note = note, kind = 1,
-                     ev = Midi.NoteOn { chan = chan, note = note, vel = vel } },
-                   { tick = t + tps, chan = chan, note = note, kind = 0,
-                     ev = Midi.NoteOff { chan = chan, note = note, vel = 0 } } ]
-              end
+              [ { tick = tickOf i, chan = chan, note = note, kind = 1,
+                  ev = Midi.NoteOn { chan = chan, note = note, vel = vel } },
+                { tick = tickOf (i + 1), chan = chan, note = note, kind = 0,
+                  ev = Midi.NoteOff { chan = chan, note = note, vel = 0 } } ]
+      (* the pattern's length rules: extra cells are ignored, missing ones
+         are silent *)
+      val cells = if List.length ss > steps then List.take (ss, steps) else ss
       fun loopRaws l =
-        List.concat (List.tabulate (List.length ss, fn i => stepRaws (l, i, List.nth (ss, i))))
+        let
+          fun go (_, []) = []
+            | go (i, s :: rest) = stepRaws (i, s) :: go (i + 1, rest)
+        in List.concat (go (l * steps, cells)) end
     in
       List.concat (List.tabulate (loops, loopRaws))
     end
@@ -149,20 +182,21 @@ struct
         | merge (x :: xs, y :: ys) =
             (case cmp (x, y) of GREATER => y :: merge (x :: xs, ys)
                               | _ => x :: merge (xs, y :: ys))
+      (* contiguous halves, so that equal keys keep their input order *)
       fun split xs =
-        let fun go ([], a, b) = (List.rev a, List.rev b)
-              | go ([x], a, b) = (List.rev (x :: a), List.rev b)
-              | go (x :: y :: t, a, b) = go (t, x :: a, y :: b)
-        in go (xs, [], []) end
+        let val half = List.length xs div 2
+        in (List.take (xs, half), List.drop (xs, half)) end
     in
       case xs of [] => [] | [x] => [x]
         | _ => let val (a, b) = split xs in merge (mergeSort cmp a, mergeSort cmp b) end
     end
 
-  fun absEvents ({ ppq, loops, ... } : render) (pat as { steps, tracks, ... } : pattern) =
+  fun absEvents (render as { ppq, loops, ... } : render)
+                (pat as { stepsPerBeat, steps, tracks } : pattern) =
     let
-      val tps = ticksPerStep ppq pat
-      val raws = List.concat (List.map (trackRaws (tps, steps, loops)) tracks)
+      val () = validate render pat
+      val tickOf = stepTick (ppq, stepsPerBeat)
+      val raws = List.concat (List.map (trackRaws (tickOf, steps, loops)) tracks)
       val sorted = mergeSort rawCmp raws
     in
       List.map (fn r => (#tick r, #ev r)) sorted
@@ -182,6 +216,10 @@ struct
 
   fun renderEvents evs =
     let
+      val () =
+        List.app (fn { tick, ... } : timedEvent =>
+                    if tick >= 0 then ()
+                    else raise Invalid ("negative tick: " ^ Int.toString tick)) evs
       fun cmp (a : timedEvent, b : timedEvent) = Int.compare (#tick a, #tick b)
       val sorted = mergeSort cmp evs
     in
